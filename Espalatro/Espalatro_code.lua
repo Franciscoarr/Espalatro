@@ -8,14 +8,72 @@
 ----------------------------------------------
 ------------MOD CODE -------------------------
 
---https://goo.su/I0Hukr
+local function odds(card)
+    local denominator = card.ability.extra.chance
+    if SMODS.get_probability_vars and SMODS.pseudorandom_probability then
+        return SMODS.get_probability_vars(card, 1, denominator, 'esp_balatromotos')
+    end
+    return (G.GAME.probabilities or {}).normal or 1, denominator
+end
+
+local function tarot_roll(card)
+    if SMODS.get_probability_vars and SMODS.pseudorandom_probability then
+        return SMODS.pseudorandom_probability(card, 'balatromotos', 1, card.ability.extra.chance, 'esp_balatromotos')
+    end
+    local n, d = odds(card)
+    return pseudorandom('balatromotos') < n / d
+end
+
+local function rank_is(card, id)
+    if qui_func_is_id then return qui_func_is_id(card, id) end
+    return card:get_id() == id
+end
+
+local function two_bonus(card)
+    local chips = 0
+    for _, v in ipairs(G.deck and G.deck.cards or {}) do
+        if v:get_id() == 2 then chips = chips + card.ability.extra.chips_per_two end
+    end
+    return chips
+end
+
+local function seat_mult(extra)
+    return 1 + math.floor(math.max(0, G.GAME.dollars or 0) / (extra.step or 5)) * extra.x_mult_per_5
+end
+
+local function recio_mult(extra)
+    local count = 0
+    for _, v in ipairs(G.playing_cards or {}) do
+        local c = v.config.center
+        if c ~= G.P_CENTERS.m_steel and c ~= G.P_CENTERS.m_gold
+            and c ~= G.P_CENTERS.m_stone and c ~= G.P_CENTERS.c_base then
+            count = count + 1
+        end
+    end
+    return 1 + extra.multiplicador * count
+end
+
+local foods = {
+    j_gros_michel = true, j_egg = true, j_ice_cream = true, j_cavendish = true,
+    j_turtle_bean = true, j_diet_cola = true, j_popcorn = true, j_ramen = true,
+    j_seltzer = true, j_estrellagalicia = true, j_roncola = true
+}
+
+local function food_mult(extra)
+    local count = 0
+    for _, v in ipairs(G.jokers and G.jokers.cards or {}) do
+        local c = v.config.center
+        if foods[c.key] or c.food or (c.pools and c.pools.Food) then count = count + 1 end
+    end
+    return 1 + count * (extra.gain or 1)
+end
 
 local jokers = {
     balatromotos = {
         name = "Balatro Motos",
         text = {
-            "Por cada {C:attention}Reina{} jugada, hay un",
-            "{C:green}1 de 5{} de generar una carta {C:tarot}Tarot{} aleatoria"
+            "Por cada {C:attention}Reina{} que puntúa, hay un",
+            "{C:green}#1# de #2#{} de generar una carta {C:tarot}Tarot{} aleatoria si hay espacio"
         },
         config = {
             extra = {
@@ -36,7 +94,7 @@ local jokers = {
             if context.individual then
                 if context.cardarea == G.play then
                     if #G.consumeables.cards + G.GAME.consumeable_buffer < G.consumeables.config.card_limit then
-                        if (context.other_card:get_id() == 12) and (pseudorandom('balatromotos') < (1/self.ability.extra.chance)) then
+                        if rank_is(context.other_card, 12) and tarot_roll(self) then
                             G.GAME.consumeable_buffer = G.GAME.consumeable_buffer + 1
                             return {
                                 func = function()
@@ -47,14 +105,14 @@ local jokers = {
                                             local card = create_card('Tarot',G.consumeables, nil, nil, nil, nil, nil, 'balatromotos')
                                             card:add_to_deck()
                                             G.consumeables:emplace(card)
-                                            G.GAME.consumeable_buffer = 0
+                                            G.GAME.consumeable_buffer = math.max(0, G.GAME.consumeable_buffer - 1)
                                             return true
                                         end
                                     }))
                                 end,
                                 sound = "balatromotos",
                                 message = "¡Que entre la china!",
-                                colour = G.Black,
+                                colour = G.C.BLACK,
                                 card = self
                             }
                         end
@@ -64,15 +122,15 @@ local jokers = {
         end,
 
         loc_def = function(self)
-            return {}
+            return { odds(self) }
         end
     },
 
     jimbasybalatras = {
         name = "Jimbas y Balatras",
         text = {    
-            "{C:chips}+#1#{} fichas a cada carta {C:attention}jugada{}",
-            "por cada {C:attention}2{} que no ha salido en tu mano",
+            "{C:chips}+#1#{} fichas a cada carta que {C:attention}puntúa{}",
+            "por cada {C:attention}2{} que quede en el mazo",
             "{C:inactive}Actual {C:chips}+#2#{} fichas{C:inactive}"
         },
         config = {
@@ -91,61 +149,30 @@ local jokers = {
         soul_pos = nil,
 
         calculate = function(self, context)
-            self.config.extra = self.config.extra or {
-                chips_per_two = 6,
-                totalchips = 0
-            }
-            
-            if context.cardarea == G.jokers then
-                if context.joker_main then
-                    local two_count = 0
-                    for _, v in ipairs(G.deck.cards) do
-                        if v:get_id() == 2 then
-                            two_count = two_count + 1
-                        end
-                    end
-                    local chips = self.config.extra.chips_per_two * two_count
-                    self.config.extra.totalchips = chips
-                end
-            end
-            
-            if context.scoring_hand then
-                if context.joker_main then
-                    if self.config.extra.totalchips > 0 then
-                        return {
-                            chips = self.config.extra.totalchips,
-                            card = self,
-                            message = "JA JA JA",
-                            sound = "jimbasybalatras"
-                        }
-                    end
+            if context.individual and context.cardarea == G.play then
+                local chips = two_bonus(self)
+                if chips > 0 then
+                    return {chips = chips, card = self, message = "JA JA JA", sound = "jimbasybalatras"}
                 end
             end
         end,
 
         loc_def = function(self)
-            local extra = self.config.extra or {
-                chips_per_two = 6,
-                totalchips = 0
-            }
-            return {
-                extra.chips_per_two,
-                extra.totalchips
-            }
-        end,
+            return { self.ability.extra.chips_per_two, two_bonus(self) }
+        end
     },
 
     seatibiza = {
         name = "Seat Ibiza 2005",
         text = {
-            "{X:red,C:white}X#1#{} multi por cada",
-            "{C:money}$5{} que tengas",
+            "{X:red,C:white}X#1#{} adicional por cada",
+            "{C:money}$#3#{} que tengas",
             "{C:inactive}(Actual: multi {X:red,C:white}X#2#{C:inactive})"
         },
         config = {
             extra = {
                 x_mult_per_5 = 0.1,
-                current_x_mult = 1
+                step = 5
             }
         },
         pos = { x = 0, y = 0 },
@@ -159,12 +186,8 @@ local jokers = {
         soul_pos = nil,
 
         calculate = function(self, context)
-            if SMODS.end_calculate_context(context) then
-                local dollars = G.GAME.dollars or 0
-                local extra = self.ability.extra
-                local mult = 1 + math.floor(dollars / 5) * extra.x_mult_per_5
-                extra.current_x_mult = mult
-
+            if context.joker_main then
+                local mult = seat_mult(self.ability.extra)
                 return {
                     Xmult_mod = mult,
                     card = self,
@@ -177,7 +200,7 @@ local jokers = {
             local extra = self.ability.extra
             return {
                 extra.x_mult_per_5,
-                string.format("%.1f", extra.current_x_mult or 1)
+                string.format("%.1f", seat_mult(extra)), extra.step or 5
             }
         end
     },
@@ -187,9 +210,9 @@ local jokers = {
         text = {
             "Si tienes el comodín",
             "{C:attention}Seat Ibiza 2005{},",
-            "gana un {X:red,C:white}X4{} mult adicional"
+            "gana un {X:red,C:white}X#1#{} mult adicional"
         },
-        config = { extra = {} },
+        config = { extra = {factor = 4} },
         pos = { x = 0, y = 0 },
         rarity = 3,
         cost = 9,
@@ -205,7 +228,7 @@ local jokers = {
                 local has_seat_ibiza = false
                 if G and G.jokers and G.jokers.cards then
                     for _, joker in ipairs(G.jokers.cards) do
-                        if joker and joker.ability and joker.ability.name == "Seat Ibiza 2005" then
+                        if joker.config.center.key == "j_seatibiza" then
                             has_seat_ibiza = true
                             break
                         end
@@ -214,24 +237,24 @@ local jokers = {
 
                 if has_seat_ibiza then
                     return {
-                        Xmult_mod = 4,
+                        Xmult_mod = self.ability.extra.factor or 4,
                         card = self,
                         sound = "antoniobalatro",
-                        message = localize { type = 'variable', key = 'a_xmult', vars = { 4 } }
+                        message = localize { type = 'variable', key = 'a_xmult', vars = { self.ability.extra.factor or 4 } }
                     }
                 end
             end
         end,
 
         loc_def = function(self)
-            return {}
+            return { self.ability.extra.factor or 4 }
         end
     },
 
     balatrorivas = {
         name = "Balatro Rivas",
         text = {
-            "Cada vez que se juega una carta,",
+            "Cada vez que una carta puntúa,",
             "Amador dice una de sus frases"
         },
         config = {
@@ -386,7 +409,7 @@ local jokers = {
         name = "Jimbiano",
         text = {
             "Cada vez que se elige una {C:attention}ciega{}",
-            "aumenta aleatoriamente el nivel de una {C:attention}mano de póker{}"
+            "aumenta aleatoriamente el nivel de una {C:attention}mano de póker{} visible"
         },
         config = {},
         pos = { x = 0, y = 0 },
@@ -402,8 +425,8 @@ local jokers = {
         calculate = function(self, context)
             if context.setting_blind and not context.blueprint then
                 local possible_hands = {}
-                for k, v in pairs(G.GAME.hands) do
-                    if v.visible then
+                for _, k in ipairs(G.handlist) do
+                    if G.GAME.hands[k].visible then
                         table.insert(possible_hands, k)
                     end
                 end
@@ -436,7 +459,7 @@ local jokers = {
     mangelbalatrel = {
         name = "MangelBalatrel",
         text = {
-            "Si juegas una mano que contiene 3 {C:attention}Reyes{}",
+            "Si juegas una mano que contiene al menos 3 {C:attention}Reyes{}",
             "deshabilita la {C:attention}ciega jefe{}"
         },
         config = {
@@ -455,13 +478,12 @@ local jokers = {
         soul_pos = nil,
 
         calculate = function(self, context)
-            local extra = self.ability.extra
-            if context.joker_main and context.full_hand and not context.blueprint then
+            if context.before and context.full_hand and not context.blueprint then
                 if G.GAME.blind and ((not G.GAME.blind.disabled) and (G.GAME.blind:get_type() == 'Boss')) then
                     local hand = context.full_hand
                     local king = 0
                     for i = 1, #hand do
-                        if hand[i]:get_id() == 13 then
+                        if rank_is(hand[i], 13) then
                             king = king + 1
                         end
                     end
@@ -486,7 +508,7 @@ local jokers = {
         name = "Estrella Galicia",
         text = {
             "Reactiva todas las cartas de",
-            "valor {C:attention}2 al 10{} cuando se juegan"
+            "valor {C:attention}2 al 10{} cuando puntúan"
         },
         config = {},
         pos = { x = 0, y = 0 },
@@ -566,8 +588,8 @@ local jokers = {
         name = "Jimbo Sánchez",
         text = {
             "Al final de cada {C:attention}ronda{}, si tienes",
-            "al menos {C:money}$10{}, pierdes {C:red}$10{} y",
-            "este comodín gana {C:mult}+5{} mult",
+            "al menos {C:money}$#2#{}, pierdes {C:red}$#2#{} y",
+            "este comodín gana {C:mult}+#3#{} mult",
             "Al final de cada {C:attention}mano{}, se aplica el mult acumulado",
             "{C:inactive}(Actual {C:mult}+#1#{C:inactive} multi)"
         },
@@ -596,9 +618,9 @@ local jokers = {
                 extra.already_triggered_this_round = false
             end
 
-            if context.end_of_round then
+            if context.end_of_round and not context.individual and not context.repetition and not context.blueprint then
                 if not extra.already_triggered_this_round and G.GAME.dollars >= extra.money_lost_per_round then
-                    G.GAME.dollars = G.GAME.dollars - extra.money_lost_per_round
+                    ease_dollars(-extra.money_lost_per_round, true)
                     extra.accumulated_mult = extra.accumulated_mult + extra.mult_per_round
                     extra.already_triggered_this_round = true
 
@@ -624,7 +646,9 @@ local jokers = {
 
         loc_def = function(self)
             return {
-                self.ability.extra.accumulated_mult
+                self.ability.extra.accumulated_mult,
+                self.ability.extra.money_lost_per_round,
+                self.ability.extra.mult_per_round
             }
         end
     },
@@ -634,7 +658,7 @@ local jokers = {
         text = {
             "Al final de cada jugada,",
             "{C:attention}sella{} aleatoriamente las cartas",
-            "de tu mano sin sello",
+            "sin sello que queden en tu mano",
             "{C:inactive}Olvidonaa...{}"
         },
         config = {},
@@ -649,63 +673,33 @@ local jokers = {
         soul_pos = nil,
 
         calculate = function(self, context)
-            if context.cardarea == G.jokers then
-                if context.before then
-                    local has_unselled = false
-                    local any_selled = false
-                    
-
-                    for k, v in ipairs(context.scoring_hand) do
-                        if not v.seal then
-                            has_unselled = true
-                            break
-                        end
+            if context.after and context.cardarea == G.jokers and not context.blueprint then
+                local changed = false
+                for _, v in ipairs(G.hand.cards) do
+                    if not v.seal then
+                        local seal = pseudorandom_element({'Red', 'Blue', 'Gold', 'Purple'}, pseudoseed('esp_jimbowild'))
+                        v:set_seal(seal, true)
+                        G.GAME.blind:debuff_card(v)
+                        v:juice_up()
+                        changed = true
                     end
-                    
-
-                    if has_unselled then
-                        for k, v in ipairs(context.scoring_hand) do
-                            if not v.seal then
-                                G.E_MANAGER:add_event(Event({
-                                    func = function() 
-                                        local seal_type = pseudorandom(pseudoseed('certsl'))
-                                        if seal_type > 0.75 then v:set_seal('Red', true)
-                                        elseif seal_type > 0.5 then v:set_seal('Blue', true)
-                                        elseif seal_type > 0.25 then v:set_seal('Gold', true)
-                                        else v:set_seal('Purple', true)
-                                        end
-                                        v:juice_up()
-                                        G.GAME.blind:debuff_card(v)
-                                        G.hand:sort()
-                                        if context.blueprint_card then context.blueprint_card:juice_up() else self:juice_up() end
-                                        any_selled = true
-                                        return true
-                                    end}))
-                                playing_card_joker_effects({true})
-                            end
-                        end
-                        
-                        if not any_selled then
-                            return {
-                                message = "¡Hoy vengo a follaros!",
-                                sound = "jimbowild",
-                                card = self
-                            }
-                        end
-                    end
+                end
+                if changed then
+                    G.hand:sort()
+                    return {message = "¡Hoy vengo a follaros!", sound = "jimbowild", card = self}
                 end
             end
         end,
 
         loc_def = function(self)
-            return {}
+            return {  }
         end
     },
 
     jimbiesta = {
         name = "Jimbiesta",
         text = {
-            "{C:chips}+500{} fichas en la",
+            "{C:chips}+#1#{} fichas en la",
             "{C:attention}última mano{} de la ronda"
         },
         config = {
@@ -736,7 +730,7 @@ local jokers = {
         end,
 
         loc_def = function(self)
-            return {}
+            return { self.ability.extra.chips }
         end
     },
 
@@ -776,7 +770,7 @@ local jokers = {
             if context.other_joker and self ~= context.other_joker then
                 -- Verificar que el otro joker tenga configuración válida
                 if context.other_joker.config and context.other_joker.config.center then
-                    local rarity = context.other_joker.config.center.rarity or 1
+                    local rarity = context.other_joker.config.center.rarity
                     local bonus = {
                         [1] = self.ability.extra.m1,
                         [2] = self.ability.extra.m2,
@@ -784,6 +778,7 @@ local jokers = {
                         [4] = self.ability.extra.m4
                     }
                     
+                    if not bonus[rarity] then return end
                     G.E_MANAGER:add_event(Event({
                         func = function()
                             context.other_joker:juice_up(0.5, 0.5)
@@ -809,14 +804,15 @@ local jokers = {
             }
         end
     },
-	
-	balatrica = {
+
+    balatrica = {
         name = "Balatrica",
         text = {
-            "Gana {X:red,C:white}X1{} por cada comodín",
-            "de comida que tengas"
+            "Parte de {X:red,C:white}X1{} y suma {X:red,C:white}X#1#{}",
+            "por cada comodín de comida",
+            "{C:inactive}(Actual: {X:red,C:white}X#2#{C:inactive})"
         },
-        config = {},
+        config = {extra = {gain = 1}},
         pos = { x = 0, y = 0 },
         rarity = 3,
         cost = 8,
@@ -828,26 +824,17 @@ local jokers = {
         soul_pos = nil,
         --SOLO FUNCIONA PARA LOS COMODINES VANILLA DEL JUEGO Y DE ESTE MOD
         calculate = function(self, context)
-            if context.joker_main and context.cardarea == G.jokers then
-                local count = 1
-                for _, joker in ipairs(G.jokers.cards) do
-                    if joker.ability.name == "Gros Michel" or joker.ability.name == "Egg" or joker.ability.name == "Ice Cream" or joker.ability.name == "Cavendish" or joker.ability.name == "Turtle Bean" or joker.ability.name == "Diet Cola" or joker.ability.name == "Popcorn" or joker.ability.name == "Ramen" or joker.ability.name == "Estrella Galicia" or joker.ability.name == "Roncola" then
-                        count = count + 1
-                    end
-                end
-                if count > 1 then
-                    return {
-                        Xmult_mod = count,
-                        message = localize{type='variable', key='a_xmult', vars={count}},
-						sound = "balatrica",
-                        card = self
-                    }
+            if context.joker_main then
+                local mult = food_mult(self.ability.extra or {})
+                if mult > 1 then
+                    return {Xmult_mod = mult, message = localize{type='variable', key='a_xmult', vars={mult}},
+                        sound = "balatrica", card = self}
                 end
             end
         end,
 
         loc_def = function(self)
-            return {}
+            return { (self.ability.extra and self.ability.extra.gain) or 1, food_mult(self.ability.extra or {}) }
         end
     },
 
@@ -855,7 +842,7 @@ local jokers = {
         name = "Balatro Alonso",
         text = {
             "Las cartas mejoradas ganan",
-            "{C:chips}+33{} fichas permanente la",
+            "{C:chips}+#1#{} fichas permanentes la",
             "primera vez que anotan"
         },
         config = {
@@ -881,7 +868,7 @@ local jokers = {
                     other_card.ability.perma_bonus = (other_card.ability.perma_bonus or 0) + self.ability.extra.chips
                     other_card.ability.fernandoalonso_bonus_applied = true  
                     return {
-                        message = "¡33!",
+                        message = "¡" .. self.ability.extra.chips .. "!",
                         colour = G.C.CHIPS,
                         card = self
                     }
@@ -890,7 +877,7 @@ local jokers = {
         end,
 
         loc_def = function(self)
-            return {}
+            return { self.ability.extra.chips }
         end
     },
 
@@ -898,7 +885,7 @@ local jokers = {
         name = "Balatrente",
         text = {
             "Al seleccionar una {C:attention}ciega{}",
-            "gana {C:money}5$"
+            "gana {C:money}$#1#{}"
         },
         config = {
             extra = { 
@@ -927,7 +914,7 @@ local jokers = {
         end,
 
         loc_def = function(self)
-            return {}
+            return { self.ability.extra.cash }
         end
     },
 
@@ -975,20 +962,18 @@ local jokers = {
             return {}
         end
     },
-	
-	balatrorecio = {
+
+    balatrorecio = {
         name = "Balatro Recio",
         text = {
             "Cada carta en tu baraja que no sea",
-            "de {C:attetion}acero{}, {C:attetion}oro{}, {C:attetion}piedra{} o {C:attetion}base{}",
+            "de {C:attention}acero{}, {C:attention}oro{}, {C:attention}piedra{} o {C:attention}base{}",
             "añade {X:red,C:white}X#1#{} al multiplicador",
             "{C:inactive}(Actual: multi {X:red,C:white}X#2#{})"
         },
         config = {
             extra = {
-                contador_cartas = 0,
-                multiplicador = 0.05,
-                current_x_mult = 1
+                multiplicador = 0.05
             }
         },
         pos = { x = 0, y = 0 },
@@ -1003,53 +988,18 @@ local jokers = {
         soul_pos = nil,
 
         calculate = function(self, context)
-            self.config.extra = self.config.extra or {
-                contador_cartas = 0,
-                multiplicador = 0.05,
-                current_x_mult = 1
-            }
-            
-            if context.cardarea == G.jokers then
-                if context.joker_main then
-                    self.config.extra.contador_cartas = 0 
-                    for k, v in pairs(G.playing_cards) do
-                        if v.config.center ~= G.P_CENTERS.m_steel 
-                        and v.config.center ~= G.P_CENTERS.m_gold 
-                        and v.config.center ~= G.P_CENTERS.m_stone 
-                        and v.config.center ~= G.P_CENTERS.c_base then 
-                            self.config.extra.contador_cartas = self.config.extra.contador_cartas + 1 
-                            local mult = 1 + (self.config.extra.multiplicador * self.config.extra.contador_cartas)
-                            self.config.extra.current_x_mult = mult
-                        end
-                    end
-                end
-            end
-            if context.scoring_hand then
-                if context.joker_main then
-                    if self.config.extra.contador_cartas > 0 then
-                        local mult = 1 + (self.config.extra.multiplicador * self.config.extra.contador_cartas)
-                        self.config.extra.current_x_mult = mult
-                        return {
-                            Xmult_mod = mult,
-                            card = self,
-                            message = localize { type = 'variable', key = 'a_xmult', vars = { mult } },
-                            sound = "balatrorecio"
-                        }
-                    end
+            if context.joker_main then
+                local mult = recio_mult(self.ability.extra)
+                if mult > 1 then
+                    return {Xmult_mod = mult, card = self, sound = "balatrorecio",
+                        message = localize{type = 'variable', key = 'a_xmult', vars = {mult}}}
                 end
             end
         end,
 
         loc_def = function(self)
-            local extra = self.config.extra or {
-                multiplicador = 0.05,
-                current_x_mult = 1
-            }
-            return {
-                extra.multiplicador,
-                extra.current_x_mult
-            }
-        end,
+            return { self.ability.extra.multiplicador, recio_mult(self.ability.extra) }
+        end
     },
 
     balatropa = {
@@ -1057,9 +1007,9 @@ local jokers = {
         text = {
             "Crea una carta de {C:planet}planeta{}",
             "si se juega una mano",
-            "con {C:money}$4{} o menos"
+            "con {C:money}$#1#{} o menos y hay espacio"
         },
-        config = {},
+        config = {extra = {limit = 4}},
         pos = { x = 0, y = 0 },
         rarity = 3,
         cost = 8,
@@ -1074,7 +1024,7 @@ local jokers = {
             if context.cardarea == G.jokers then
                 if context.joker_main then
                     if #G.consumeables.cards + G.GAME.consumeable_buffer < G.consumeables.config.card_limit then
-                        if G.GAME.dollars <= 4 then
+                        if G.GAME.dollars <= ((self.ability.extra and self.ability.extra.limit) or 4) then
                             G.GAME.consumeable_buffer = G.GAME.consumeable_buffer + 1
                             G.E_MANAGER:add_event(Event({
                                 trigger = 'before',
@@ -1083,7 +1033,7 @@ local jokers = {
                                         local card = create_card('Planet', G.consumeables, nil, nil, nil, nil, nil, 'estopa')
                                         card:add_to_deck()
                                         G.consumeables:emplace(card)
-                                        G.GAME.consumeable_buffer = 0
+                                        G.GAME.consumeable_buffer = math.max(0, G.GAME.consumeable_buffer - 1)
                                     return true
                                 end)}))
                             return {
@@ -1098,7 +1048,7 @@ local jokers = {
         end,
 
         loc_def = function(self)
-            return {}
+            return { (self.ability.extra and self.ability.extra.limit) or 4 }
         end
     },
 
@@ -1122,10 +1072,10 @@ local jokers = {
 
         calculate = function(self, context)
             if context.setting_blind and not context.blueprint then
-                local choice = pseudorandom(pseudoseed('rajoy'))
+                local choice = pseudorandom_element({'hand', 'discard'}, pseudoseed('rajoy'))
 
-                if choice < 0.5 then
-                    G.GAME.current_round.hands_left = math.max(0, G.GAME.current_round.hands_left + 1)
+                if choice == 'hand' then
+                    ease_hands_played(1, true)
                     return {
                         message = "+1 Mano",
                         sound = "balatrorajoy1",
@@ -1133,7 +1083,7 @@ local jokers = {
                         card = self
                     }
                 else
-                    G.GAME.current_round.discards_left = math.max(0, G.GAME.current_round.discards_left + 1)
+                    ease_discard(1, true)
                     return {
                         message = "+1 Descarte",
                         sound = "balatrorajoy2",
@@ -1154,8 +1104,8 @@ local jokers = {
         text = {
             "Cada vez que juegas una mano",
             "obtienes un bono aleatorio entre:",
-            "{C:money}$20{}, {C:chips}+700{} fichas,",
-            "{C:mult}+100{} mult o {X:red,C:white}X3{}"
+            "{C:money}$#1#{}, {C:chips}+#2#{} fichas,",
+            "{C:mult}+#3#{} mult o {X:red,C:white}X#4#{}"
         },
         config = {
             extra = {
@@ -1177,9 +1127,9 @@ local jokers = {
 
         calculate = function(self, context)
             if context.full_hand and context.joker_main then
-                local roll = pseudorandom('illojuan')
+                local roll = pseudorandom_element({'money', 'chips', 'mult', 'xmult'}, pseudoseed('illojuan'))
 
-                if roll < 0.25 then
+                if roll == 'money' then
                     ease_dollars(self.ability.extra.money)
                     return {
                         message = "+$" .. self.ability.extra.money,
@@ -1187,14 +1137,14 @@ local jokers = {
                         card = self
                     }
 
-                elseif roll < 0.5 then
+                elseif roll == 'chips' then
                     return {
                         chips = self.ability.extra.chips,
                         colour = G.C.CHIPS,
                         card = self
                     }
 
-                elseif roll < 0.75 then
+                elseif roll == 'mult' then
                     return {
                         mult = self.ability.extra.mult,
                         colour = G.C.MULT,
@@ -1212,7 +1162,7 @@ local jokers = {
         end,
 
         loc_def = function(self)
-            return {}
+            return { self.ability.extra.money, self.ability.extra.chips, self.ability.extra.mult, self.ability.extra.xmult }
         end
 
     },
@@ -1220,12 +1170,12 @@ local jokers = {
     cajarural = {
         name = "Gorra de Caja Rural",
         text = {
-            "Al ser {C:attention}vendido{}, el precio de {C:attention}tus comodínes{}",
-            "aumenta un {C:attention}x2 + coste base del comodín{}"
+            "Al ser {C:attention}vendido{}, el valor de venta de los demás",
+            "pasa a {C:attention}#1# veces el actual + su venta base{}"
         },
         config = {
             extra = {
-                exponencial = 1
+                factor = 2
             }
         },
         pos = { x = 0, y = 0 },
@@ -1242,16 +1192,16 @@ local jokers = {
             if context.selling_self then
                 for k, v in ipairs(G.jokers.cards) do
                     if v ~= self and v.set_cost then
-                        v.ability.extra_value = v.sell_cost * (math.pow(2, self.ability.extra.exponencial))
+                        v.ability.extra_value = v.sell_cost * (self.ability.extra.factor or 2)
                         v:set_cost()
                     end
                 end
-                self.ability.extra.exponencial = self.ability.extra.exponencial + 1
+
             end
         end,
 
         loc_def = function(self)
-            return {}
+            return { self.ability.extra.factor or 2 }
         end
     },
 
@@ -1260,7 +1210,7 @@ local jokers = {
         text = {
             "Si juegas una mano de {C:attention}Repóquer{},",
             "{C:attention}Full de color{} o {C:attention}Cinco de color{},",
-            "genera una carta {C:spectral}espectral{} aleatoria"
+            "genera una carta {C:spectral}espectral{} aleatoria si hay espacio"
         },
         config = {},
         pos = { x = 0, y = 0 },
@@ -1288,7 +1238,7 @@ local jokers = {
                                 local card = create_card('Spectral', G.consumeables)
                                 card:add_to_deck()
                                 G.consumeables:emplace(card)
-                                G.GAME.consumeable_buffer = 0
+                                G.GAME.consumeable_buffer = math.max(0, G.GAME.consumeable_buffer - 1)
                                 return true
                             end
                         }))
@@ -1313,14 +1263,6 @@ local jokers = {
 
 function SMODS.INIT.Espalatro()
     --localization for the info queue key
-    G.localization.descriptions.Other["your_key"] = {
-        name = "Example", --tooltip name
-        text = {
-            "TEXT L1",   --tooltip text.		
-            "TEXT L2",   --you can add as many lines as you want
-            "TEXT L3"    --more than 5 lines look odd
-        }
-    }
     init_localization()
 
     SMODS.Sound:register_global(
@@ -1345,7 +1287,7 @@ function SMODS.INIT.Espalatro()
         {key = "balatropa", path = "assets/sounds/balatropa.ogg"},
         {key = "alexelbalatro", path = "assets/sounds/alexelbalatro.ogg"},
         {key = "balatrez360", path = "assets/sounds/balatrez360.ogg"},
-		{key = "balatrica", path = "assets/sounds/balatrica.ogg"}
+        {key = "balatrica", path = "assets/sounds/balatrica.ogg"}
     )
 
     --Create and register jokers
@@ -1374,8 +1316,7 @@ function SMODS.INIT.Espalatro()
         end
     end
     --Create sprite atlas
-    SMODS.Sprite:new("youratlasname", SMODS.findModByID("Espalatro").path, "example.png", 71, 95, "asset_atli")
-        :register()
+
 end
 
 ----------------------------------------------
